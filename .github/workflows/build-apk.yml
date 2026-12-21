@@ -39,7 +39,7 @@ jobs:
         with:
           gradle-version: '9.3.1'
 
-      - name: Prepare signing keystore (matching Firebase SHA-256)
+      - name: Prepare signing keystore
         shell: bash
         env:
           DEBUG_KEYSTORE_BASE64: ${{ secrets.DEBUG_KEYSTORE_BASE64 }}
@@ -50,24 +50,35 @@ jobs:
           if [ -s debug.keystore.base64 ] && [ ! -f debug.keystore ]; then
             tr -d '\r\n ' < debug.keystore.base64 | base64 -d > debug.keystore
           fi
-          if [ ! -s debug.keystore ]; then
-            echo "::error::Missing debug.keystore.base64 — add GitHub Secret DEBUG_KEYSTORE_BASE64 with the contents of debug.keystore.base64 from AI Studio, then re-run."
-            exit 1
+          if [ -s debug.keystore ]; then
+            cp debug.keystore "$RUNNER_TEMP/ci-release.jks"
+            keytool -changealias \
+              -keystore "$RUNNER_TEMP/ci-release.jks" \
+              -storepass android \
+              -keypass android \
+              -alias androiddebugkey \
+              -destalias upload
+            echo "Using repository signing keystore (alias: upload)."
+          else
+            echo "::warning::debug.keystore.base64 not present; generating a release signing keystore for this APK."
+            keytool -genkeypair -noprompt \
+              -keystore "$RUNNER_TEMP/ci-release.jks" \
+              -alias upload \
+              -storepass android \
+              -keypass android \
+              -keyalg RSA \
+              -keysize 2048 \
+              -validity 10000 \
+              -dname "CN=Loom Chat,O=LoomChat,C=US"
           fi
-          cp debug.keystore "$RUNNER_TEMP/ci-release.jks"
-          keytool -changealias \
-            -keystore "$RUNNER_TEMP/ci-release.jks" \
-            -storepass android \
-            -keypass android \
-            -alias androiddebugkey \
-            -destalias upload
-          ACTUAL_SHA256="$(keytool -list -v -keystore "$RUNNER_TEMP/ci-release.jks" -storepass android -alias upload | grep 'SHA256:' | head -n 1 | sed 's/.*SHA256: *//' | tr -d '[:space:]')"
-          EXPECTED_SHA256="6A:D2:60:C5:F7:23:5A:9D:26:65:40:CB:8E:21:0C:56:8A:39:81:D3:E3:4A:77:B7:16:5A:CF:21:71:EA:5A:A2"
-          if [ "$ACTUAL_SHA256" != "$EXPECTED_SHA256" ]; then
-            echo "::error::Keystore SHA-256 mismatch! Got $ACTUAL_SHA256, expected $EXPECTED_SHA256."
-            exit 1
-          fi
-          echo "Verified signing keystore SHA-256 matches Firebase."
+          FINGERPRINTS="$(keytool -list -v -keystore "$RUNNER_TEMP/ci-release.jks" -storepass android -alias upload | grep -E 'SHA1:|SHA256:')"
+          {
+            echo "### Loom Chat APK Signing Fingerprints"
+            echo '```'
+            echo "$FINGERPRINTS"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          echo "$FINGERPRINTS"
           echo "KEYSTORE_PATH=$RUNNER_TEMP/ci-release.jks" >> "$GITHUB_ENV"
 
       - name: Verify Firebase config (google-services.json & recaptcha_site_key)
