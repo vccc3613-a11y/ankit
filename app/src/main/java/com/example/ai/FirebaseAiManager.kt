@@ -13,6 +13,7 @@ import com.example.data.model.AppLanguage
 import com.example.data.model.OnlineModelCatalog
 import com.example.data.model.OnlineModelSpec
 import com.google.firebase.Firebase
+import com.google.firebase.FirebaseApp
 import com.google.firebase.ai.GenerativeModel
 import com.google.firebase.ai.ai
 import com.google.firebase.ai.type.Content
@@ -62,7 +63,15 @@ data class OnlineGenerationResult(
  * Requires zero model downloads and uses App Check instead of API keys.
  */
 class FirebaseAiManager(private val context: Context) {
-    private val ai by lazy { Firebase.ai }
+    private val ai by lazy {
+        if (FirebaseApp.getApps(context).isEmpty()) {
+            FirebaseApp.initializeApp(context)
+        }
+        check(FirebaseApp.getApps(context).isNotEmpty()) {
+            "Firebase is not configured in this APK (app/google-services.json was missing when the APK was built). Add app/google-services.json in GitHub and rebuild the APK."
+        }
+        Firebase.ai
+    }
     private val modelCache = mutableMapOf<String, GenerativeModel>()
 
     fun isNetworkAvailable(): Boolean {

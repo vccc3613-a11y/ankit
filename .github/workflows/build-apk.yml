@@ -56,10 +56,51 @@ jobs:
               -dname "CN=Android Debug,O=Android,C=US"
           fi
 
+      - name: Verify Firebase config (google-services.json)
+        shell: bash
+        env:
+          GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
+        run: |
+          if [ ! -f app/google-services.json ] && [ -n "$GOOGLE_SERVICES_JSON" ]; then
+            TRIMMED="$(printf '%s' "$GOOGLE_SERVICES_JSON" | tr -d '\r\n ')"
+            case "$TRIMMED" in
+              \{*)
+                printf '%s\n' "$GOOGLE_SERVICES_JSON" > app/google-services.json
+                ;;
+              *)
+                printf '%s' "$TRIMMED" | base64 -d > app/google-services.json
+                ;;
+            esac
+          fi
+          if [ ! -s app/google-services.json ]; then
+            echo "::error::Missing app/google-services.json — Firebase will fail to initialize on the phone."
+            echo "Push app/google-services.json from AI Studio to your GitHub repo (or add its contents as GitHub Secret GOOGLE_SERVICES_JSON), then re-run."
+            exit 1
+          fi
+          if ! grep -q '"mobilesdk_app_id"' app/google-services.json; then
+            echo "::error::app/google-services.json appears invalid (missing mobilesdk_app_id)."
+            exit 1
+          fi
+          if ! grep -q 'com.aistudio.loomchat.kvrpxn' app/google-services.json; then
+            echo "::error::app/google-services.json package_name does not match com.aistudio.loomchat.kvrpxn."
+            exit 1
+          fi
+          echo "Verified app/google-services.json for com.aistudio.loomchat.kvrpxn."
+
       - name: Build debug APK
         shell: bash
         run: |
           gradle assembleDebug --no-daemon --stacktrace
+
+      - name: Verify Firebase resources compiled into APK
+        shell: bash
+        run: |
+          VALUES_XML="app/build/generated/res/processDebugGoogleServices/values/values.xml"
+          if [ ! -s "$VALUES_XML" ] || ! grep -q 'name="google_app_id"' "$VALUES_XML"; then
+            echo "::error::Firebase resources (google_app_id) were not generated into the APK!"
+            exit 1
+          fi
+          echo "Confirmed Firebase resources are embedded in the APK."
 
       - name: Upload Loom Chat APK
         uses: actions/upload-artifact@v4
