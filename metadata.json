@@ -1,0 +1,6 @@
+{
+  "name": "Loom Chat",
+  "description": "Lightweight online multilingual AI chat with photo, video-frame, and voice support powered by Gemini via Firebase AI Logic — zero large model downloads.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
