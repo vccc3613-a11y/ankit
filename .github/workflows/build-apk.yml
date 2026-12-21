@@ -61,7 +61,7 @@ jobs:
         env:
           GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
         run: |
-          if [ ! -f app/google-services.json ] && [ -n "$GOOGLE_SERVICES_JSON" ]; then
+          if [ ! -s app/google-services.json ] && [ -n "$GOOGLE_SERVICES_JSON" ]; then
             TRIMMED="$(printf '%s' "$GOOGLE_SERVICES_JSON" | tr -d '\r\n ')"
             case "$TRIMMED" in
               \{*)
@@ -73,8 +73,11 @@ jobs:
             esac
           fi
           if [ ! -s app/google-services.json ]; then
-            echo "::error::Missing app/google-services.json — Firebase will fail to initialize on the phone."
-            echo "Push app/google-services.json from AI Studio to your GitHub repo (or add its contents as GitHub Secret GOOGLE_SERVICES_JSON), then re-run."
+            echo "::error::Missing app/google-services.json — add app/google-services.json to GitHub OR create GitHub Secret GOOGLE_SERVICES_JSON, then re-run."
+            exit 1
+          fi
+          if ! python3 -m json.tool app/google-services.json >/dev/null 2>&1; then
+            echo "::error::app/google-services.json is not valid JSON. Re-copy the full file from AI Studio."
             exit 1
           fi
           if ! grep -q '"mobilesdk_app_id"' app/google-services.json; then
@@ -96,8 +99,8 @@ jobs:
         shell: bash
         run: |
           VALUES_XML="app/build/generated/res/processDebugGoogleServices/values/values.xml"
-          if [ ! -s "$VALUES_XML" ] || ! grep -q 'name="google_app_id"' "$VALUES_XML"; then
-            echo "::error::Firebase resources (google_app_id) were not generated into the APK!"
+          if [ ! -s "$VALUES_XML" ] || ! grep -q 'name="google_app_id"' "$VALUES_XML" || ! grep -q 'name="project_id"' "$VALUES_XML"; then
+            echo "::error::Firebase resources (google_app_id / project_id) were not generated into the APK!"
             exit 1
           fi
           echo "Confirmed Firebase resources are embedded in the APK."
