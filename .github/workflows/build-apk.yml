@@ -39,24 +39,25 @@ jobs:
         with:
           gradle-version: '9.3.1'
 
-      - name: Prepare debug keystore
+      - name: Prepare signing keystore (matching Firebase SHA-256)
         shell: bash
         run: |
           if [ -f debug.keystore.base64 ] && [ ! -f debug.keystore ]; then
             tr -d '\r\n ' < debug.keystore.base64 | base64 -d > debug.keystore
           elif [ ! -f debug.keystore ]; then
-            keytool -genkeypair -v \
-              -keystore debug.keystore \
-              -alias androiddebugkey \
-              -storepass android \
-              -keypass android \
-              -keyalg RSA \
-              -keysize 2048 \
-              -validity 10000 \
-              -dname "CN=Android Debug,O=Android,C=US"
+            echo "::error::Missing debug.keystore.base64 — cannot match the SHA-256 registered with Firebase."
+            exit 1
           fi
+          cp debug.keystore "$RUNNER_TEMP/ci-release.jks"
+          keytool -changealias \
+            -keystore "$RUNNER_TEMP/ci-release.jks" \
+            -storepass android \
+            -keypass android \
+            -alias androiddebugkey \
+            -destalias upload
+          echo "KEYSTORE_PATH=$RUNNER_TEMP/ci-release.jks" >> "$GITHUB_ENV"
 
-      - name: Verify Firebase config (google-services.json)
+      - name: Verify Firebase config (google-services.json & recaptcha_site_key)
         shell: bash
         env:
           GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
@@ -88,26 +89,33 @@ jobs:
             echo "::error::app/google-services.json package_name does not match com.aistudio.loomchat.kvrpxn."
             exit 1
           fi
-          echo "Verified app/google-services.json for com.aistudio.loomchat.kvrpxn."
-
-      - name: Build debug APK
-        shell: bash
-        run: |
-          gradle assembleDebug --no-daemon --stacktrace
-
-      - name: Verify Firebase resources compiled into APK
-        shell: bash
-        run: |
-          VALUES_XML="app/build/generated/res/processDebugGoogleServices/values/values.xml"
-          if [ ! -s "$VALUES_XML" ] || ! grep -q 'name="google_app_id"' "$VALUES_XML" || ! grep -q 'name="project_id"' "$VALUES_XML"; then
-            echo "::error::Firebase resources (google_app_id / project_id) were not generated into the APK!"
+          if ! grep -q 'name="recaptcha_site_key"' app/src/main/res/values/firebase_applet_config.xml 2>/dev/null; then
+            echo "::error::Missing recaptcha_site_key in app/src/main/res/values/firebase_applet_config.xml — required for release App Check."
             exit 1
           fi
-          echo "Confirmed Firebase resources are embedded in the APK."
+          echo "Verified Firebase config and recaptcha_site_key for com.aistudio.loomchat.kvrpxn."
+
+      - name: Build release APK (uses reCAPTCHA App Check)
+        shell: bash
+        env:
+          STORE_PASSWORD: android
+          KEY_PASSWORD: android
+        run: |
+          gradle assembleRelease --no-daemon --stacktrace
+
+      - name: Verify Firebase resources compiled into release APK
+        shell: bash
+        run: |
+          VALUES_XML="app/build/generated/res/processReleaseGoogleServices/values/values.xml"
+          if [ ! -s "$VALUES_XML" ] || ! grep -q 'name="google_app_id"' "$VALUES_XML" || ! grep -q 'name="project_id"' "$VALUES_XML"; then
+            echo "::error::Firebase resources (google_app_id / project_id) were not generated into the release APK!"
+            exit 1
+          fi
+          echo "Confirmed Firebase resources are embedded in the release APK."
 
       - name: Upload Loom Chat APK
         uses: actions/upload-artifact@v4
         with:
           name: LoomChat-APK
-          path: app/build/outputs/apk/debug/app-debug.apk
+          path: app/build/outputs/apk/release/app-release.apk
           retention-days: 30
