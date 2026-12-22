@@ -10,15 +10,21 @@ import com.example.data.local.MessageEntity
 import com.example.data.local.MessageRole
 import com.example.data.model.AiMode
 import com.example.data.model.AppLanguage
+import com.example.data.model.ImageAspectOption
 import com.example.data.model.OnlineModelCatalog
 import com.example.data.model.OnlineModelSpec
 import com.google.firebase.Firebase
 import com.google.firebase.FirebaseApp
 import com.google.firebase.ai.GenerativeModel
 import com.google.firebase.ai.ai
+import com.google.firebase.ai.type.AspectRatio
 import com.google.firebase.ai.type.Content
+import com.google.firebase.ai.type.ImageConfig
+import com.google.firebase.ai.type.ImagePart
+import com.google.firebase.ai.type.ImageSize
 import com.google.firebase.ai.type.QuotaExceededException
 import com.google.firebase.ai.type.RequestTimeoutException
+import com.google.firebase.ai.type.ResponseModality
 import com.google.firebase.ai.type.ServerException
 import com.google.firebase.ai.type.ThinkingLevel
 import com.google.firebase.ai.type.content
@@ -32,10 +38,12 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import java.io.File
+import java.io.FileOutputStream
 
 private const val TAG = "FirebaseAiManager"
 private const val PRIMARY_TIMEOUT_MS = 25_000L
 private const val FALLBACK_TIMEOUT_MS = 35_000L
+private const val IMAGE_TIMEOUT_MS = 60_000L
 
 private val TRANSIENT_HTTP_STATUS_REGEX = Regex("\\b(?:429|503|504)\\b")
 private val NON_TRANSIENT_HTTP_STATUS_REGEX = Regex("\\b(?:400|401|403)\\b")
@@ -58,6 +66,14 @@ data class OnlineGenerationResult(
     val durationMs: Long
 )
 
+data class GeneratedImageResult(
+    val filePath: String,
+    val width: Int,
+    val height: Int,
+    val modelUsed: String,
+    val durationMs: Long
+)
+
 /**
  * Lightweight online Gemini engine powered by Firebase AI Logic.
  * Requires zero model downloads and uses App Check instead of API keys.
@@ -73,6 +89,7 @@ class FirebaseAiManager(private val context: Context) {
         Firebase.ai
     }
     private val modelCache = mutableMapOf<String, GenerativeModel>()
+    private val imageModelCache = mutableMapOf<ImageAspectOption, GenerativeModel>()
 
     fun isNetworkAvailable(): Boolean {
         val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
@@ -281,5 +298,95 @@ class FirebaseAiManager(private val context: Context) {
             onPartialText(finalText, modelName)
         }
         return finalText
+    }
+
+    private fun ImageAspectOption.toSdkAspectRatio(): AspectRatio = when (this) {
+        ImageAspectOption.SQUARE -> AspectRatio.SQUARE_1x1
+        ImageAspectOption.PORTRAIT -> AspectRatio.PORTRAIT_3x4
+        ImageAspectOption.LANDSCAPE -> AspectRatio.LANDSCAPE_16x9
+        ImageAspectOption.TALL -> AspectRatio.PORTRAIT_9x16
+    }
+
+    private fun getOrCreateImageModel(aspect: ImageAspectOption): GenerativeModel {
+        return synchronized(imageModelCache) {
+            imageModelCache.getOrPut(aspect) {
+                ai.generativeModel(
+                    modelName = OnlineModelCatalog.imageModelId,
+                    generationConfig = generationConfig {
+                        responseModalities = listOf(ResponseModality.IMAGE)
+                        imageConfig = ImageConfig.builder()
+                            .setAspectRatio(aspect.toSdkAspectRatio())
+                            .setImageSize(ImageSize.SIZE_1K)
+                            .build()
+                    }
+                )
+            }
+        }
+    }
+
+    /**
+     * Generates or edits an image using Nano Banana 2 Lite via Firebase AI Logic (no API key).
+     * Never falls back to mock or procedural placeholder drawings.
+     */
+    suspend fun generateImage(
+        promptText: String,
+        aspect: ImageAspectOption,
+        inputImageFilePaths: List<String> = emptyList()
+    ): GeneratedImageResult {
+        val startMs = System.currentTimeMillis()
+        val bitmaps: List<Bitmap> = withContext(Dispatchers.IO) {
+            inputImageFilePaths.mapNotNull { path ->
+                val f = File(path)
+                if (!f.exists()) null
+                else runCatching { BitmapFactory.decodeFile(path) }.getOrNull()
+            }
+        }
+
+        try {
+            val model = getOrCreateImageModel(aspect)
+            val response = withTimeout(IMAGE_TIMEOUT_MS) {
+                if (bitmaps.isNotEmpty()) {
+                    val promptContent = content("user") {
+                        bitmaps.forEach { bmp -> image(bmp) }
+                        text(promptText)
+                    }
+                    model.generateContent(promptContent)
+                } else {
+                    model.generateContent(promptText)
+                }
+            }
+
+            val outputBitmap = response.candidates.firstOrNull()
+                ?.content?.parts
+                ?.filterIsInstance<ImagePart>()
+                ?.firstOrNull()
+                ?.image
+                ?: throw IllegalStateException("No image was returned by the model. Try adjusting your prompt.")
+
+            val savedFile = withContext(Dispatchers.IO) {
+                val outDir = File(context.filesDir, "generated_images").apply { mkdirs() }
+                val outFile = File(outDir, "img_${System.currentTimeMillis()}.png")
+                FileOutputStream(outFile).use { stream ->
+                    if (!outputBitmap.compress(Bitmap.CompressFormat.PNG, 95, stream)) {
+                        throw IllegalStateException("Failed to save generated image locally.")
+                    }
+                }
+                outFile
+            }
+
+            return GeneratedImageResult(
+                filePath = savedFile.absolutePath,
+                width = outputBitmap.width,
+                height = outputBitmap.height,
+                modelUsed = OnlineModelCatalog.imageModelId,
+                durationMs = (System.currentTimeMillis() - startMs).coerceAtLeast(1L)
+            )
+        } finally {
+            bitmaps.forEach { bmp ->
+                if (!bmp.isRecycled) {
+                    runCatching { bmp.recycle() }
+                }
+            }
+        }
     }
 }

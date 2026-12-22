@@ -132,7 +132,7 @@ object OnlineModelCatalog {
     val hydrogen = OnlineModelSpec(
         id = "gemini-4-hydrogen",
         displayName = "Gemini 4 Hydrogen",
-        badge = "Default · Smart",
+        badge = "Free · Smart",
         summary = "Best balance of intelligence, speed, coding, multilingual fluency, and photo/video understanding. Automatically falls back to Flash-Lite if busy.",
         supportsVision = true,
         isDefault = true
@@ -141,7 +141,7 @@ object OnlineModelCatalog {
     val flashLite = OnlineModelSpec(
         id = "gemini-3.5-flash-lite",
         displayName = "Gemini 3.5 Flash-Lite",
-        badge = "Ultra Fast",
+        badge = "Free · Ultra Fast",
         summary = "Lowest latency for quick answers, everyday chat, translation, and fast photo/video analysis using minimal data.",
         supportsVision = true,
         isDefault = false
@@ -149,7 +149,22 @@ object OnlineModelCatalog {
 
     val all: List<OnlineModelSpec> = listOf(hydrogen, flashLite)
 
+    const val imageModelId: String = "flux-1-schnell-free"
+    const val imageModelDisplayName: String = "FLUX.1 Schnell (Free)"
+
     fun byId(id: String): OnlineModelSpec = all.firstOrNull { it.id == id } ?: hydrogen
+}
+
+enum class ImageAspectOption(val id: String, val label: String) {
+    SQUARE("1:1", "1:1"),
+    PORTRAIT("3:4", "3:4"),
+    LANDSCAPE("16:9", "16:9"),
+    TALL("9:16", "9:16");
+
+    companion object {
+        fun fromLabel(label: String?): ImageAspectOption =
+            entries.firstOrNull { it.label == label } ?: SQUARE
+    }
 }
 
 data class UserSettings(
@@ -160,7 +175,8 @@ data class UserSettings(
     val aiMode: AiMode = AiMode.FAST,
     val selectedModelId: String = OnlineModelCatalog.hydrogen.id,
     val saveHistoryLocally: Boolean = true,
-    val showDeviceStats: Boolean = true
+    val showDeviceStats: Boolean = true,
+    val freeImageApiKey: String = ""
 )
 
 enum class AttachmentKind {

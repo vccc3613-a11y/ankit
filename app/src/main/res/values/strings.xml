@@ -46,4 +46,13 @@
     <string name="cd_speak_response">Read response aloud</string>
     <string name="cd_stop_speaking">Stop reading aloud</string>
     <string name="cd_language_picker">Change reply language</string>
+    <string name="create_image">Create photo</string>
+    <string name="image_mode_placeholder">Describe the photo to create…</string>
+    <string name="image_edit_placeholder">Describe how to edit this photo…</string>
+    <string name="image_gen_loading">Creating free photo…</string>
+    <string name="cd_save_image">Save photo to gallery</string>
+    <string name="cd_share_image">Share generated photo</string>
+    <string name="cd_preview_image">Open full-screen photo preview</string>
+    <string name="cd_toggle_image_mode">Toggle photo creation mode</string>
+    <string name="cd_close_image_preview">Close photo preview</string>
 </resources>

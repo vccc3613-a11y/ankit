@@ -213,8 +213,9 @@ fun ModelsScreen(
                                 Text("Included capabilities", style = MaterialTheme.typography.titleMedium)
                             }
                             FeatureRow(Icons.Outlined.Translate, "Auto-detect + 19 languages with voice input & read-aloud")
-                            FeatureRow(Icons.Outlined.Image, "Photo understanding with compact image compression")
+                            FeatureRow(Icons.Outlined.Image, "Photo understanding & text/code chat (free tier, no billing)")
                             FeatureRow(Icons.Outlined.Videocam, "Video understanding via 3 light keyframes (saves data)")
+                            FeatureRow(Icons.Outlined.CloudDone, "Free photo creation via FLUX.1 Schnell & fast fallbacks (no key)")
                         }
                     }
                 }

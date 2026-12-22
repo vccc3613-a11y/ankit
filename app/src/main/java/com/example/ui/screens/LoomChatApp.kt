@@ -39,6 +39,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.Check
+import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Code
 import androidx.compose.material.icons.outlined.DeleteSweep
 import androidx.compose.material.icons.outlined.KeyboardArrowDown
@@ -75,11 +76,16 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import coil.compose.AsyncImage
 import com.example.R
 import com.example.data.local.ConversationEntity
 import com.example.data.local.MessageRole
@@ -95,6 +101,7 @@ import com.example.ui.state.AppDestination
 import com.example.ui.state.ChatViewModel
 import com.example.ui.theme.LocalLoomColors
 import kotlinx.coroutines.launch
+import java.io.File
 
 @SuppressLint("UnusedBoxWithConstraintsScope")
 @Composable
@@ -123,6 +130,8 @@ fun LoomChatApp(viewModel: ChatViewModel) {
     val speakingMessageId by viewModel.speakingMessageId.collectAsStateWithLifecycle()
     val conversationCount by viewModel.conversationCount.collectAsStateWithLifecycle()
     val messageCount by viewModel.messageCount.collectAsStateWithLifecycle()
+    val isImageMode by viewModel.isImageMode.collectAsStateWithLifecycle()
+    val imageAspect by viewModel.imageAspect.collectAsStateWithLifecycle()
 
     val selectedModel = OnlineModelCatalog.byId(settings.selectedModelId)
 
@@ -134,6 +143,7 @@ fun LoomChatApp(viewModel: ChatViewModel) {
     var renameTarget by remember { mutableStateOf<ConversationEntity?>(null) }
     var deleteTarget by remember { mutableStateOf<ConversationEntity?>(null) }
     var confirmClearConversation by remember { mutableStateOf(false) }
+    var previewImagePath by remember { mutableStateOf<String?>(null) }
 
     LaunchedEffect(editingMessage?.id) {
         editingMessage?.let { inputText = it.content }
@@ -261,6 +271,7 @@ fun LoomChatApp(viewModel: ChatViewModel) {
                             onToggleEnterToSend = viewModel::setEnterToSend,
                             onToggleSaveHistory = viewModel::setSaveHistoryLocally,
                             onToggleShowStats = viewModel::setShowDeviceStats,
+                            onSaveFreeImageKey = viewModel::setFreeImageApiKey,
                             onClearMediaCache = viewModel::clearMediaCache,
                             onClearLegacyModels = viewModel::clearLegacyOfflineModels,
                             onClearChatHistory = viewModel::clearAllChatHistory,
@@ -326,7 +337,12 @@ fun LoomChatApp(viewModel: ChatViewModel) {
                                                     selectedModelName = selectedModel.displayName,
                                                     selectedMode = settings.aiMode,
                                                     onStarterClick = { starter ->
+                                                        viewModel.setImageMode(false)
                                                         viewModel.sendMessage(starter)
+                                                    },
+                                                    onImageStarterClick = { prompt ->
+                                                        viewModel.setImageMode(true)
+                                                        viewModel.sendMessage(prompt)
                                                     }
                                                 )
                                             }
@@ -358,7 +374,10 @@ fun LoomChatApp(viewModel: ChatViewModel) {
                                                     },
                                                     onRegenerate = viewModel::regenerateLastResponse,
                                                     onEdit = viewModel::startEditingMessage,
-                                                    onToggleSpeak = viewModel::toggleSpeakMessage
+                                                    onToggleSpeak = viewModel::toggleSpeakMessage,
+                                                    onSaveImage = viewModel::saveGeneratedImage,
+                                                    onShareImage = viewModel::shareGeneratedImage,
+                                                    onPreviewImage = { path -> previewImagePath = path }
                                                 )
                                             }
                                             streamingState?.let { stream ->
@@ -423,6 +442,10 @@ fun LoomChatApp(viewModel: ChatViewModel) {
                                             viewModel.cancelEditingMessage()
                                             inputText = ""
                                         },
+                                        onToggleImageMode = viewModel::toggleImageMode,
+                                        onSelectImageAspect = viewModel::setImageAspect,
+                                        isImageMode = isImageMode,
+                                        imageAspect = imageAspect,
                                         pendingAttachment = pendingAttachment,
                                         editingMessage = editingMessage,
                                         isGenerating = isGenerating,
@@ -507,6 +530,42 @@ fun LoomChatApp(viewModel: ChatViewModel) {
                 TextButton(onClick = { confirmClearConversation = false }) { Text(stringResource(R.string.cancel)) }
             }
         )
+    }
+
+    previewImagePath?.let { path ->
+        Dialog(
+            onDismissRequest = { previewImagePath = null },
+            properties = DialogProperties(usePlatformDefaultWidth = false)
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color.Black.copy(alpha = 0.94f))
+                    .windowInsetsPadding(WindowInsets.statusBars)
+            ) {
+                AsyncImage(
+                    model = File(path),
+                    contentDescription = stringResource(R.string.cd_preview_image),
+                    contentScale = ContentScale.Fit,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(16.dp)
+                )
+                IconButton(
+                    onClick = { previewImagePath = null },
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(12.dp)
+                        .testTag("close_image_preview_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.Close,
+                        contentDescription = stringResource(R.string.cd_close_image_preview),
+                        tint = Color.White
+                    )
+                }
+            }
+        }
     }
 }
 

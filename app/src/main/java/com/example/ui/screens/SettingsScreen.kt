@@ -29,11 +29,13 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.DeleteForever
 import androidx.compose.material.icons.outlined.DeleteSweep
+import androidx.compose.material.icons.outlined.Key
 import androidx.compose.material.icons.outlined.Memory
 import androidx.compose.material.icons.outlined.Palette
 import androidx.compose.material.icons.outlined.Shield
 import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
@@ -41,10 +43,12 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -81,6 +85,7 @@ fun SettingsScreen(
     onToggleEnterToSend: (Boolean) -> Unit,
     onToggleSaveHistory: (Boolean) -> Unit,
     onToggleShowStats: (Boolean) -> Unit,
+    onSaveFreeImageKey: (String) -> Unit,
     onClearMediaCache: () -> Unit,
     onClearLegacyModels: () -> Unit,
     onClearChatHistory: () -> Unit,
@@ -90,6 +95,7 @@ fun SettingsScreen(
     BackHandler(onBack = onBack)
     var confirmClearChats by remember { mutableStateOf(false) }
     var confirmWipeAll by remember { mutableStateOf(false) }
+    var keyDraft by remember(settings.freeImageApiKey) { mutableStateOf(settings.freeImageApiKey) }
 
     Column(
         modifier = modifier
@@ -227,6 +233,52 @@ fun SettingsScreen(
                         Spacer(modifier = Modifier.height(4.dp))
                         OutlinedButton(onClick = onOpenModels, modifier = Modifier.fillMaxWidth()) {
                             Text("Choose AI model ($selectedModelName)")
+                        }
+                    }
+                }
+
+                // Optional free photo boost key
+                item {
+                    SettingsSectionCard(title = "Free photo boost (optional)", icon = Icons.Outlined.Key) {
+                        Text(
+                            text = "Photo generation works free without any key. To unlock more instant FLUX.1 runs or skip community queues, optionally paste a free Hugging Face token (hf_…) or AI Horde key.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        OutlinedTextField(
+                            value = keyDraft,
+                            onValueChange = { keyDraft = it },
+                            label = { Text("HF token or AI Horde key (optional)") },
+                            singleLine = true,
+                            visualTransformation = PasswordVisualTransformation(),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("free_image_key_input")
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Button(
+                                onClick = { onSaveFreeImageKey(keyDraft.trim()) },
+                                enabled = keyDraft.trim() != settings.freeImageApiKey,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("save_free_image_key_button")
+                            ) {
+                                Text("Save key")
+                            }
+                            if (settings.freeImageApiKey.isNotBlank() || keyDraft.isNotBlank()) {
+                                OutlinedButton(
+                                    onClick = {
+                                        keyDraft = ""
+                                        onSaveFreeImageKey("")
+                                    },
+                                    modifier = Modifier.testTag("clear_free_image_key_button")
+                                ) {
+                                    Text("Clear")
+                                }
+                            }
                         }
                     }
                 }

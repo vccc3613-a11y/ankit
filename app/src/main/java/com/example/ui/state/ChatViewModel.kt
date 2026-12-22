@@ -8,6 +8,8 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.ai.ContextBudgetManager
 import com.example.ai.FirebaseAiManager
+import com.example.ai.FreeImageApiManager
+import com.example.ai.ImageExportHelper
 import com.example.ai.MediaFrameExtractor
 import com.example.ai.TextToSpeechManager
 import com.example.data.local.AppDatabase
@@ -20,6 +22,7 @@ import com.example.data.model.AiMode
 import com.example.data.model.AppLanguage
 import com.example.data.model.AttachmentKind
 import com.example.data.model.FontScaleOption
+import com.example.data.model.ImageAspectOption
 import com.example.data.model.OnlineModelCatalog
 import com.example.data.model.PendingAttachment
 import com.example.data.model.ThemeMode
@@ -62,7 +65,9 @@ data class StreamingMessageState(
     val includedHistoryCount: Int,
     val droppedHistoryCount: Int,
     val estimatedContextTokens: Int,
-    val maxContextTokens: Int
+    val maxContextTokens: Int,
+    val isGeneratingImage: Boolean = false,
+    val imageAspectLabel: String = "1:1"
 )
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -71,6 +76,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     private val repository = ChatRepository(db.chatDao())
     private val settingsStore = SettingsDataStore(application)
     private val aiManager = FirebaseAiManager(application)
+    private val freeImageManager = FreeImageApiManager(application)
     private val ttsManager = TextToSpeechManager(application)
     val speakingMessageId: StateFlow<String?> = ttsManager.speakingMessageId
 
@@ -109,6 +115,12 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
 
     private val _legacyModelsBytes = MutableStateFlow(0L)
     val legacyModelsBytes: StateFlow<Long> = _legacyModelsBytes.asStateFlow()
+
+    private val _isImageMode = MutableStateFlow(false)
+    val isImageMode: StateFlow<Boolean> = _isImageMode.asStateFlow()
+
+    private val _imageAspect = MutableStateFlow(ImageAspectOption.SQUARE)
+    val imageAspect: StateFlow<ImageAspectOption> = _imageAspect.asStateFlow()
 
     val settings: StateFlow<UserSettings> = settingsStore.settings
         .stateIn(viewModelScope, SharingStarted.Eagerly, UserSettings())
@@ -391,6 +403,39 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         _pendingAttachment.value = null
     }
 
+    fun toggleImageMode() {
+        _isImageMode.value = !_isImageMode.value
+    }
+
+    fun setImageMode(enabled: Boolean) {
+        _isImageMode.value = enabled
+    }
+
+    fun setImageAspect(aspect: ImageAspectOption) {
+        _imageAspect.value = aspect
+    }
+
+    fun saveGeneratedImage(message: MessageEntity) {
+        val path = message.attachmentText ?: return
+        viewModelScope.launch {
+            ImageExportHelper.saveToGallery(getApplication(), path)
+                .onSuccess { msg -> _snackbarEvents.tryEmit(msg) }
+                .onFailure { e ->
+                    Log.e(TAG, "Failed to save image", e)
+                    _snackbarEvents.tryEmit(e.localizedMessage ?: "Could not save photo.")
+                }
+        }
+    }
+
+    fun shareGeneratedImage(message: MessageEntity) {
+        val path = message.attachmentText ?: return
+        ImageExportHelper.shareImage(getApplication(), path, message.content)
+            .onFailure { e ->
+                Log.e(TAG, "Failed to share image", e)
+                _snackbarEvents.tryEmit(e.localizedMessage ?: "Could not share photo.")
+            }
+    }
+
     fun startEditingMessage(message: MessageEntity) {
         if (message.role != MessageRole.USER || _isGenerating.value) return
         _editingMessage.value = message
@@ -429,9 +474,13 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
 
         _pendingAttachment.value = null
         val userPrompt = text.ifEmpty {
-            when (attachment?.kind) {
-                AttachmentKind.IMAGE -> "Please describe what you see in this photo in detail."
-                AttachmentKind.VIDEO -> "Please describe what is happening across these sampled frames from the video (${MediaFrameExtractor.formatDuration(attachment.videoDurationMs)})."
+            when {
+                _isImageMode.value && attachment?.kind == AttachmentKind.IMAGE ->
+                    "Enhance and refine this photo."
+                attachment?.kind == AttachmentKind.IMAGE ->
+                    "Please describe what you see in this photo in detail."
+                attachment?.kind == AttachmentKind.VIDEO ->
+                    "Please describe what is happening across these sampled frames from the video (${MediaFrameExtractor.formatDuration(attachment.videoDurationMs)})."
                 else -> "Please summarize the attached file."
             }
         }
@@ -460,12 +509,21 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
             }
 
             val historyBeforeUser = allMsgs.takeWhile { it.id != priorUserMsg.id }
-            runGeneration(
-                conversationId = convId,
-                historyBeforePrompt = historyBeforeUser,
-                promptForModel = priorUserMsg.content,
-                imageFilePaths = emptyList()
-            )
+            if (assistantMessage.attachmentKind == "generated_image") {
+                runImageGeneration(
+                    conversationId = convId,
+                    promptText = priorUserMsg.content,
+                    aspect = ImageAspectOption.fromLabel(assistantMessage.attachmentLabel),
+                    inputImageFilePaths = emptyList()
+                )
+            } else {
+                runGeneration(
+                    conversationId = convId,
+                    historyBeforePrompt = historyBeforeUser,
+                    promptForModel = priorUserMsg.content,
+                    imageFilePaths = emptyList()
+                )
+            }
         }
     }
 
@@ -536,12 +594,140 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                 emptyList()
             }
 
-            runGeneration(
-                conversationId = convId,
-                historyBeforePrompt = existingHistory,
-                promptForModel = promptForModel,
-                imageFilePaths = visualPaths
+            if (_isImageMode.value) {
+                val editPaths = if (attachment?.kind == AttachmentKind.IMAGE) {
+                    attachment.frameFilePaths
+                } else {
+                    emptyList()
+                }
+                runImageGeneration(
+                    conversationId = convId,
+                    promptText = userText,
+                    aspect = _imageAspect.value,
+                    inputImageFilePaths = editPaths
+                )
+            } else {
+                runGeneration(
+                    conversationId = convId,
+                    historyBeforePrompt = existingHistory,
+                    promptForModel = promptForModel,
+                    imageFilePaths = visualPaths
+                )
+            }
+        }
+    }
+
+    private fun runImageGeneration(
+        conversationId: String,
+        promptText: String,
+        aspect: ImageAspectOption,
+        inputImageFilePaths: List<String>
+    ) {
+        val currentSettings = settings.value
+        if (!aiManager.isNetworkAvailable()) {
+            val offlineMsg = MessageEntity(
+                id = UUID.randomUUID().toString(),
+                conversationId = conversationId,
+                role = MessageRole.ASSISTANT,
+                content = "No internet connection detected. Photo creation runs online via Firebase AI Logic — please reconnect and try again.",
+                isError = true,
+                timestamp = System.currentTimeMillis()
             )
+            viewModelScope.launch {
+                saveAssistantMessage(offlineMsg, currentSettings.saveHistoryLocally)
+            }
+            return
+        }
+
+        val streamMsgId = UUID.randomUUID().toString()
+        _isGenerating.value = true
+        _streamingState.value = StreamingMessageState(
+            conversationId = conversationId,
+            messageId = streamMsgId,
+            content = "",
+            statusText = if (inputImageFilePaths.isNotEmpty()) {
+                "Editing photo with ${OnlineModelCatalog.imageModelDisplayName} (30–60s)…"
+            } else {
+                "Creating photo with ${OnlineModelCatalog.imageModelDisplayName} (30–60s)…"
+            },
+            includedHistoryCount = 0,
+            droppedHistoryCount = 0,
+            estimatedContextTokens = 0,
+            maxContextTokens = 0,
+            isGeneratingImage = true,
+            imageAspectLabel = aspect.label
+        )
+
+        generationJob = viewModelScope.launch {
+            try {
+                val result = freeImageManager.generateImage(
+                    promptText = promptText,
+                    aspect = aspect,
+                    inputImageFilePaths = inputImageFilePaths,
+                    customApiKey = currentSettings.freeImageApiKey,
+                    onStatusUpdate = { status ->
+                        _streamingState.value = _streamingState.value?.copy(statusText = status)
+                    }
+                )
+                val statsText = if (currentSettings.showDeviceStats) {
+                    String.format(
+                        Locale.US,
+                        "%s · %s · %.1fs",
+                        result.modelUsed,
+                        aspect.label,
+                        result.durationMs / 1000.0
+                    )
+                } else {
+                    null
+                }
+                val assistantMsg = MessageEntity(
+                    id = streamMsgId,
+                    conversationId = conversationId,
+                    role = MessageRole.ASSISTANT,
+                    content = promptText,
+                    attachmentKind = "generated_image",
+                    attachmentLabel = aspect.label,
+                    attachmentText = result.filePath,
+                    generationStats = statsText,
+                    isError = false,
+                    timestamp = System.currentTimeMillis()
+                )
+                saveAssistantMessage(assistantMsg, currentSettings.saveHistoryLocally)
+            } catch (_: TimeoutCancellationException) {
+                Log.e(TAG, "Free image generation timed out")
+                saveAssistantMessage(
+                    MessageEntity(
+                        id = streamMsgId,
+                        conversationId = conversationId,
+                        role = MessageRole.ASSISTANT,
+                        content = "Free image servers timed out because traffic was very busy. Please try again!",
+                        isError = true,
+                        timestamp = System.currentTimeMillis()
+                    ),
+                    currentSettings.saveHistoryLocally
+                )
+            } catch (cancel: CancellationException) {
+                throw cancel
+            } catch (e: Exception) {
+                Log.e(TAG, "Free image generation failed", e)
+                val raw = e.localizedMessage?.takeIf { it.isNotBlank() }
+                    ?: "Photo generation failed. Please try again."
+                saveAssistantMessage(
+                    MessageEntity(
+                        id = streamMsgId,
+                        conversationId = conversationId,
+                        role = MessageRole.ASSISTANT,
+                        content = raw,
+                        isError = true,
+                        timestamp = System.currentTimeMillis()
+                    ),
+                    currentSettings.saveHistoryLocally
+                )
+            } finally {
+                _streamingState.value = null
+                _isGenerating.value = false
+                generationJob = null
+            }
         }
     }
 
@@ -768,11 +954,23 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch { settingsStore.setShowDeviceStats(enabled) }
     }
 
+    fun setFreeImageApiKey(key: String) {
+        viewModelScope.launch {
+            settingsStore.setFreeImageApiKey(key)
+            val msg = if (key.isBlank()) "Photo boost key cleared (using zero-key mode)" else "Photo boost key saved"
+            _snackbarEvents.tryEmit(msg)
+        }
+    }
+
     fun clearAllChatHistory() {
         stopGeneration()
         stopSpeaking()
         viewModelScope.launch {
             repository.deleteAllData()
+            withContext(Dispatchers.IO) {
+                val app = getApplication<Application>()
+                runCatching { File(app.filesDir, "generated_images").deleteRecursively() }
+            }
             inMemoryEphemeralMessages.value = emptyList()
             _activeConversationId.value = null
             _lastContextInfo.value = null
@@ -789,6 +987,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
             withContext(Dispatchers.IO) {
                 val app = getApplication<Application>()
                 runCatching { File(app.filesDir, "models").deleteRecursively() }
+                runCatching { File(app.filesDir, "generated_images").deleteRecursively() }
                 runCatching { File(app.cacheDir, "media").deleteRecursively() }
             }
             inMemoryEphemeralMessages.value = emptyList()

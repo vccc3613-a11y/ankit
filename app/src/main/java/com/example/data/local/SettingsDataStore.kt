@@ -28,6 +28,7 @@ class SettingsDataStore(private val context: Context) {
         val SELECTED_MODEL_ID = stringPreferencesKey("online_model_id")
         val SAVE_HISTORY = booleanPreferencesKey("save_history_locally")
         val SHOW_STATS = booleanPreferencesKey("show_device_stats")
+        val FREE_IMAGE_API_KEY = stringPreferencesKey("free_image_api_key")
     }
 
     val settings: Flow<UserSettings> = context.loomDataStore.data.map { prefs ->
@@ -41,7 +42,8 @@ class SettingsDataStore(private val context: Context) {
                 prefs[Keys.SELECTED_MODEL_ID] ?: OnlineModelCatalog.hydrogen.id
             ).id,
             saveHistoryLocally = prefs[Keys.SAVE_HISTORY] ?: true,
-            showDeviceStats = prefs[Keys.SHOW_STATS] ?: true
+            showDeviceStats = prefs[Keys.SHOW_STATS] ?: true,
+            freeImageApiKey = prefs[Keys.FREE_IMAGE_API_KEY].orEmpty()
         )
     }
 
@@ -75,6 +77,10 @@ class SettingsDataStore(private val context: Context) {
 
     suspend fun setShowDeviceStats(enabled: Boolean) {
         context.loomDataStore.edit { it[Keys.SHOW_STATS] = enabled }
+    }
+
+    suspend fun setFreeImageApiKey(key: String) {
+        context.loomDataStore.edit { it[Keys.FREE_IMAGE_API_KEY] = key.trim() }
     }
 
     suspend fun clearAllSettings() {
